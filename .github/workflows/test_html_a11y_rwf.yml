@@ -2,6 +2,8 @@ name: Test GitHub HTML Accessibility Scanner on Changed HTML Files
 
 on:
     workflow_call:
+      A11Y_TOKEN:
+        required: false
 
 jobs:
   a11y-html-check:
