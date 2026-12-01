@@ -7,4 +7,4 @@ jobs:
   execute-a11y-html-check:
     uses: spacetelescope/notebook-ci-testing/.github/workflows/test_html_a11y_rwf.yml@main
     secrets:
-      secrets: inherit
+      A11Y_TOKEN: ${{ secrets.A11Y_TOKEN }}

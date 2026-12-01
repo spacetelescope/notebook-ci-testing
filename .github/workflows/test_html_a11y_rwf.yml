@@ -4,7 +4,7 @@ on:
     workflow_call:
       secrets:
         A11Y_TOKEN:
-          required: false
+          required: true
 
 jobs:
   a11y-html-check:
