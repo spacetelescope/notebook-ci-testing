@@ -1,3 +1,131 @@
+"""Prepare, verify and publish reference-data snapshots."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import copy
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+from urllib.parse import quote
+
+import requests
+from urllib3.exceptions import ProtocolError, ReadTimeoutError
+import yaml
+
+
+MAX_ASSET_SIZE = 2 * 1024**3 - 1
+LOCAL_BASE = "https://snapshot.invalid"
+CHUNK_SIZE = 1024**2
+DEFAULT_WORKERS = 3
+DEFAULT_CONNECTIONS = 4
+
+
+def checksum(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as source:
+        for block in iter(lambda: source.read(CHUNK_SIZE), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def check_file(path, record):
+    if path.stat().st_size != record["size"] or checksum(path) != record["sha256"]:
+        raise ValueError(f"Size or SHA-256 mismatch: {path}")
+
+
+def download(url, destination):
+    """Stream original bytes. Resume only with a matching strong ETag."""
+    offset = 0
+    etag = None
+    total = None
+    for attempt in range(1, 4):
+        headers = {"Accept-Encoding": "identity"}
+        if offset and etag:
+            headers.update({"Range": f"bytes={offset}-", "If-Range": etag})
+        try:
+            with requests.get(url, stream=True, timeout=(10, 120), headers=headers) as response:
+                response.raise_for_status()
+                if response.status_code == 206:
+                    expected = f"bytes {offset}-{total - 1}/{total}" if total else None
+                    if ("Range" not in headers or response.headers.get("ETag") != etag
+                            or response.headers.get("Content-Range") != expected):
+                        raise ValueError("Unexpected partial archive response")
+                elif response.status_code == 200:
+                    offset = 0
+                    total = int(response.headers.get("Content-Length", 0))
+                    tag = response.headers.get("ETag", "")
+                    etag = tag if total and tag.startswith('"') else None
+                else:
+                    raise ValueError(f"Unexpected download status {response.status_code}")
+                start = last = time.monotonic()
+                initial = offset
+                with open(destination, "ab" if offset else "wb") as output:
+                    for block in response.raw.stream(CHUNK_SIZE, decode_content=False):
+                        output.write(block)
+                        offset += len(block)
+                        now = time.monotonic()
+                        if now - last >= 30:
+                            speed = (offset - initial) / (now - start) / CHUNK_SIZE
+                            print(f"Received {offset:,} of {total or 'unknown'} bytes "
+                                  f"({speed:.2f} MiB/s)", flush=True)
+                            last = now
+                if total and offset != total:
+                    raise ProtocolError("Incomplete archive")
+                return
+        except (requests.ConnectionError, requests.Timeout, requests.HTTPError,
+                ProtocolError, ReadTimeoutError) as exc:
+            if isinstance(exc, requests.HTTPError) and exc.response.status_code not in (
+                    408, 429, 500, 502, 503, 504):
+                raise
+            if attempt == 3:
+                raise
+            action = "resuming" if offset and etag else "restarting"
+            print(f"{type(exc).__name__} after {offset:,} bytes, {action} "
+                  f"(attempt {attempt + 1}/3)", flush=True)
+            time.sleep(2 ** attempt)
+
+
+def download_aria2(url, destination, connections=DEFAULT_CONNECTIONS):
+    """Download a fresh archive with multiple HTTP range connections when supported.
+
+    aria2 may retry segments within this invocation; unlike download(), it does
+    not implement our explicit strong-ETag/If-Range validation. Use stable,
+    versioned upstream URLs, or select the requests backend when required.
+    """
+    destination = Path(destination).resolve()
+    # Keep incomplete downloads and aria2 control files away from final assets.
+    # A fresh temporary directory prevents resuming a previous snapshot's data.
+    with tempfile.TemporaryDirectory(prefix=".aria2-", dir=destination.parent) as temporary:
+        target = Path(temporary) / destination.name
+        command = [
+            "aria2c",
+            "--no-conf=true",
+            f"--max-connection-per-server={connections}",
+            f"--split={connections}",
+            "--min-split-size=16M",
+            "--max-tries=5",
+            "--retry-wait=5",
+            "--connect-timeout=10",
+            "--timeout=120",
+            "--summary-interval=10",
+            "--show-console-readout=false",
+            "--enable-color=false",
+            "--console-log-level=notice",
+            "--file-allocation=none",
+            "--auto-file-renaming=false",
+            "--allow-overwrite=false",
+            "--always-resume=false",
+            "--http-accept-gzip=false",
+            "--header=Accept-Encoding: identity",
+            "--follow-torrent=false",
+            "--follow-metalink=false",
+            f"--dir={temporary}",
             f"--out={target.name}",
             "--",
             url,
@@ -189,3 +317,77 @@ def archives(lock):
     for definition in lock["install_files"].values():
         yield from definition["archives"]
 
+
+def verify(lock_path, assets):
+    lock = load_lock(lock_path)
+    for archive in archives(lock):
+        with tempfile.TemporaryDirectory() as temporary:
+            if lock["schema_version"] == 1:
+                destination = Path(temporary) / archive["name"]
+                assemble(archive, destination, lambda part, target: shutil.copyfile(
+                    Path(assets) / part["name"], target))
+            else:
+                destination = Path(assets) / archive["name"]
+                check_file(destination, archive)
+            # Reject error documents served with HTTP 200.
+            with tarfile.open(destination) as tarball:
+                for member in tarball:
+                    pass
+    return lock
+
+
+def publish(lock_path, assets, bucket, s3):
+    """Upload each unique archive once and verify the anonymous reader path."""
+    lock = verify(lock_path, assets)
+    if lock["schema_version"] != 2 or lock["base_url"] == LOCAL_BASE:
+        raise ValueError("Publication requires a CloudFront snapshot URL")
+    verified = set()
+    for archive in archives(lock):
+        key = object_key(archive)
+        if key in verified:
+            continue
+        existing = s3.list_objects_v2(Bucket=bucket, Prefix=key, MaxKeys=1)
+        if not any(item["Key"] == key for item in existing.get("Contents", [])):
+            print(f"Uploading {key}", flush=True)
+            s3.upload_file(str(Path(assets) / archive["name"]), bucket, key)
+        print(f"Verifying {key} via CloudFront", flush=True)
+        with tempfile.TemporaryDirectory(dir=assets) as temporary:
+            fetch_archive(lock, archive, Path(temporary) / archive["name"])
+        verified.add(key)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    snapshot = commands.add_parser("prepare")
+    snapshot.add_argument("--manifest", default="refdata_dependencies.yaml")
+    snapshot.add_argument("--output", default="refdata-assets")
+    snapshot.add_argument("--repository", required=True)
+    snapshot.add_argument("--release", required=True)
+    snapshot.add_argument("--packages", nargs="+", default=["pandeia_data", "pandeia_psf"])
+    snapshot.add_argument("--base-url", default=LOCAL_BASE)
+    snapshot.add_argument("--downloader", choices=("aria2", "requests"), default="aria2",
+                          help="Download backend for prepare (default: aria2)")
+    snapshot.add_argument("--workers", type=int, default=DEFAULT_WORKERS,
+                          help=f"Concurrent archives (default: {DEFAULT_WORKERS})")
+    snapshot.add_argument("--connections", type=int, default=DEFAULT_CONNECTIONS,
+                          help=f"HTTP connections per aria2 archive, 1-16 (default: {DEFAULT_CONNECTIONS})")
+    upload = commands.add_parser("publish")
+    upload.add_argument("--bucket", required=True)
+    upload.add_argument("--assets", default="refdata-assets")
+    validation = commands.add_parser("verify")
+    validation.add_argument("--lock", default="refdata-lock.json")
+    validation.add_argument("--assets", default="refdata-assets")
+    args = parser.parse_args()
+    if args.command == "prepare":
+        prepare(args.manifest, args.output, args.repository, args.release, args.packages, args.base_url,
+                downloader=args.downloader, workers=args.workers, connections=args.connections)
+    elif args.command == "publish":
+        import boto3  # Release runners only
+        publish(Path(args.assets) / "refdata-lock.json", args.assets, args.bucket, boto3.client("s3"))
+    else:
+        verify(args.lock, args.assets)
+
+
+if __name__ == "__main__":
+    main()
