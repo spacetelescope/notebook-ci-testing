@@ -276,6 +276,28 @@ jobs:
           python -m pip install crds
           python .github/scripts/pin_crds_context.py refdata_dependencies.yaml "$RUNNER_TEMP/refdata-release.yaml"
 
+      # ------------------------------------------------------------
+      # Install aria2 for production reference-data downloads.
+      # The unit tests above use the default requests backend.
+      # ------------------------------------------------------------
+
+      - name: Install aria2
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if ! command -v aria2c >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y aria2
+          fi
+
+          aria2c --version
+
+      # ------------------------------------------------------------
+      # Download production reference data using concurrent archives
+      # and segmented HTTP downloads. Generate the snapshot lock.
+      # ------------------------------------------------------------
+
       - name: Download reference data and generate lock
         env:
           CALVER: ${{ steps.ver.outputs.calver }}
@@ -283,9 +305,21 @@ jobs:
           BASE_URL: ${{ vars.REFDATA_BASE_URL }}
         run: |
           set -euo pipefail
-          : "${BUCKET:?Set REFDATA_BUCKET}" "${BASE_URL:?Set REFDATA_BASE_URL}"
+
+          : "${BUCKET:?Set REFDATA_BUCKET}"
+          : "${BASE_URL:?Set REFDATA_BASE_URL}"
+
           python -c 'import shutil; free = shutil.disk_usage(".").free; print(f"Free snapshot disk: {free / 1024**3:.1f} GiB"); assert free >= 30 * 1024**3, "Full Synphot snapshot needs 30 GiB free; choose a larger Linux runner with the REFDATA_RUNNER repository variable"'
-          python -m shared.refdata_snapshot prepare --manifest "$RUNNER_TEMP/refdata-release.yaml" --repository "$GITHUB_REPOSITORY" --release "$CALVER" --base-url "$BASE_URL" --packages pandeia_data pandeia_psf stpsf stips synphot
+
+          python -m shared.refdata_snapshot prepare \
+            --manifest "$RUNNER_TEMP/refdata-release.yaml" \
+            --repository "$GITHUB_REPOSITORY" \
+            --release "$CALVER" \
+            --base-url "$BASE_URL" \
+            --packages pandeia_data pandeia_psf stpsf stips synphot \
+            --downloader aria2 \
+            --workers 3 \
+            --connections 4
 
       - name: Authenticate to AWS with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v6.3.2
