@@ -14,7 +14,7 @@ only the datasets they request. See [snapshot setup](markdown/refdata-snapshots.
 | Installer, release numbering and CRDS tests | Passed | [Linux PR tests](https://github.com/spacetelescope/notebook-ci-testing/actions/runs/49632752425/job/152858028440) ran the offline suite, including the notebook symlink case. |
 | AWS identity and anonymous delivery | Passed | [Smoke test](https://github.com/spacetelescope/notebook-ci-testing/actions/runs/49633913939/job/152862416995) assumed the upload role via OIDC and verified the SHA-256 of an existing synthetic archive through CloudFront. Reuse did not exercise a new S3 write. |
 | Release preparation | Passed | The runner reported 85.1 GiB free. CI resolved and verified `roman-edit` as `roman_0104.pmap`. |
-| Source downloads | In progress | Pandeia data, Pandeia PSFs, STPSF and STIPS downloaded. Synphot archive 1 of 9 started. |
+| Source downloads | In progress | 8 of 13 downloaded, including Pandeia data, Pandeia PSFs, STPSF, STIPS and the first four Synphot archives. Synphot archive 5 of 9 started. |
 | S3 publication and CloudFront checks | Pending | Identify newly uploaded objects separately from reused objects. Verify all 13 archives. |
 | Tagged source and release asset | Pending | Compare both tags and the attached lock against the tagged copy. |
 | Reader installation | Pending | Verify on-demand installation from a fresh checkout with no AWS credentials. |
