@@ -21,7 +21,7 @@ on:
           - 'full-pipeline-single'
           - 'build-html-only'
           - 'deprecate-notebook'
-          - 'generate-error-report'
+          - 'notebook-accessibility-scan-single'
         default: 'validate-all'
       
       single_notebook:
@@ -33,7 +33,7 @@ on:
         description: 'Python version'
         required: false
         type: string
-        default: '3.11'
+        default: '3.13'
         
       conda_environment:
         description: 'Custom conda environment (optional)'
@@ -51,28 +51,14 @@ on:
         required: false
         type: boolean
         default: false
-      
-      report_workflow:
-        description: 'Workflow to analyze for error report (scheduled, main-branch, on-demand, pull-request, or all)'
-        required: false
-        type: string
-        default: 'all'
-      
-      report_runs:
-        description: 'Number of recent runs to analyze'
-        required: false
-        type: string
-        default: '10'
-      
-      report_include_logs:
-        description: 'Include detailed error logs in report'
-        required: false
-        type: boolean
-        default: false
 
+
+env:
+  JDAVIZ_SKIP_DISPLAY: "true"  # prevents nbval timeouts with jdaviz in sidecar
+  
 jobs:
+
   resolve-crds:
-    if: inputs.action_type != 'generate-error-report'
     runs-on: ubuntu-latest
     outputs:
       crds_server_url: ${{ steps.export.outputs.crds_server_url }}
@@ -85,7 +71,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: ${{ inputs.python_version }}
+          python-version: 3.13
 
       - name: Install local roman-dataref-test and export CRDS vars
         id: export
@@ -102,21 +88,23 @@ jobs:
             f.write(f"crds_context={os.environ.get('CRDS_CONTEXT','')}\n")
             f.write(f"crds_path={os.environ.get('CRDS_PATH','')}\n")
           PY
+          
 
   validate-all:
     if: inputs.action_type == 'validate-all'
     needs: resolve-crds
-    uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
+    uses: spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
     with:
       execution-mode: 'on-demand'
-      trigger-event: 'validate'
-      python-version: ${{ inputs.python_version }}
-      conda-environment: ${{ inputs.conda_environment }}
+      python-version: '3.13'                    # Adjust as needed
+      # conda-environment: 'hstcal'             # Uncomment and adjust for custom conda env
+      # custom-requirements: 'custom-reqs.txt'  # Uncomment for custom requirements
       enable-validation: true
       enable-security: false
       enable-execution: false
-      enable-storage: false
-      enable-html-build: false
+      enable-storage: false                      # Store outputs to gh-storage on PR
+      enable-html-build: false                  # Don't build HTML docs on PR
+      enable-a11y-nb-check: false
       custom-runner-config: true  # Enable ci_config.txt lookup
       crds-server-url: ${{ needs.resolve-crds.outputs.crds_server_url }}
       crds-context: ${{ needs.resolve-crds.outputs.crds_context }}
@@ -128,19 +116,18 @@ jobs:
   execute-all:
     if: inputs.action_type == 'execute-all'  
     needs: resolve-crds
-    uses: spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@feat/pep8-link-checks
+    uses: spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
     with:
       execution-mode: 'on-demand'
-      trigger-event: 'execute'
-      python-version: ${{ inputs.python_version }}
-      conda-environment: ${{ inputs.conda_environment }}
+      python-version: '3.13'                    # Adjust as needed
+      # conda-environment: 'hstcal'             # Uncomment and adjust for custom conda env
+      # custom-requirements: 'custom-reqs.txt'  # Uncomment for custom requirements
       enable-validation: false
       enable-security: false
       enable-execution: true
-      enable-storage: false
-      enable-html-build: false
-      enable-pep8: true
-      enable-link-check: true
+      enable-storage: false                      # Store outputs to gh-storage on PR
+      enable-html-build: false                  # Don't build HTML docs on PR
+      enable-a11y-nb-check: false
       custom-runner-config: true  # Enable ci_config.txt lookup
       crds-server-url: ${{ needs.resolve-crds.outputs.crds_server_url }}
       crds-context: ${{ needs.resolve-crds.outputs.crds_context }}
@@ -151,7 +138,6 @@ jobs:
 
   security-scan-all:
     if: inputs.action_type == 'security-scan-all'
-    needs: resolve-crds
     uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
     with:
       execution-mode: 'on-demand'
@@ -163,16 +149,14 @@ jobs:
       enable-execution: false
       enable-storage: false
       enable-html-build: false
-      crds-server-url: ${{ needs.resolve-crds.outputs.crds_server_url }}
-      crds-context: ${{ needs.resolve-crds.outputs.crds_context }}
-      crds-path: ${{ needs.resolve-crds.outputs.crds_path }}
+      enable-a11y-nb-check: false
     secrets:
       CASJOBS_USERID: ${{ secrets.CASJOBS_USERID }}
       CASJOBS_PW: ${{ secrets.CASJOBS_PW }}
 
   validate-single:
-    if: inputs.action_type == 'validate-single'
     needs: resolve-crds
+    if: inputs.action_type == 'validate-single'
     uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
     with:
       execution-mode: 'on-demand'
@@ -185,6 +169,7 @@ jobs:
       enable-execution: false
       enable-storage: false
       enable-html-build: false
+      enable-a11y-nb-check: false
       custom-runner-config: true  # Enable ci_config.txt lookup
       crds-server-url: ${{ needs.resolve-crds.outputs.crds_server_url }}
       crds-context: ${{ needs.resolve-crds.outputs.crds_context }}
@@ -194,9 +179,9 @@ jobs:
       CASJOBS_PW: ${{ secrets.CASJOBS_PW }}
 
   execute-single:
-    if: inputs.action_type == 'execute-single'
     needs: resolve-crds
-    uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@a11y_updates
+    if: inputs.action_type == 'execute-single'
+    uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
     with:
       execution-mode: 'on-demand'
       trigger-event: 'execute'
@@ -208,7 +193,7 @@ jobs:
       enable-execution: true
       enable-storage: false
       enable-html-build: false
-      enable-a11y-nb-check: true
+      enable-a11y-nb-check: false
       custom-runner-config: true  # Enable ci_config.txt lookup
       crds-server-url: ${{ needs.resolve-crds.outputs.crds_server_url }}
       crds-context: ${{ needs.resolve-crds.outputs.crds_context }}
@@ -218,9 +203,9 @@ jobs:
       CASJOBS_PW: ${{ secrets.CASJOBS_PW }}
 
   full-pipeline-all:
-    if: inputs.action_type == 'full-pipeline-all'
     needs: resolve-crds
-    uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@a11y_updates
+    if: inputs.action_type == 'full-pipeline-all'
+    uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
     with:
       execution-mode: 'on-demand'
       trigger-event: 'all'
@@ -241,8 +226,8 @@ jobs:
       CASJOBS_PW: ${{ secrets.CASJOBS_PW }}
 
   full-pipeline-single:
-    if: inputs.action_type == 'full-pipeline-single'
     needs: resolve-crds
+    if: inputs.action_type == 'full-pipeline-single'
     uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
     with:
       execution-mode: 'on-demand'
@@ -255,6 +240,7 @@ jobs:
       enable-execution: true
       enable-storage: true
       enable-html-build: true
+      enable-a11y-nb-check: true
       custom-runner-config: true  # Enable ci_config.txt lookup
       crds-server-url: ${{ needs.resolve-crds.outputs.crds_server_url }}
       crds-context: ${{ needs.resolve-crds.outputs.crds_context }}
@@ -265,8 +251,7 @@ jobs:
 
   build-html-only:
     if: inputs.action_type == 'build-html-only'
-    needs: resolve-crds
-    uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@fix/analytics
+    uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
     with:
       execution-mode: 'on-demand'
       trigger-event: 'html'
@@ -276,16 +261,13 @@ jobs:
       enable-execution: false
       enable-storage: false
       enable-html-build: true
-      crds-server-url: ${{ needs.resolve-crds.outputs.crds_server_url }}
-      crds-context: ${{ needs.resolve-crds.outputs.crds_context }}
-      crds-path: ${{ needs.resolve-crds.outputs.crds_path }}
+      enable-a11y-nb-check: false
     secrets:
       CASJOBS_USERID: ${{ secrets.CASJOBS_USERID }}
       CASJOBS_PW: ${{ secrets.CASJOBS_PW }}
 
   deprecate-notebook:
     if: inputs.action_type == 'deprecate-notebook'
-    needs: resolve-crds
     uses: spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
     with:
       execution-mode: 'on-demand'
@@ -298,16 +280,13 @@ jobs:
       enable-execution: false
       enable-storage: false
       enable-html-build: false
-      crds-server-url: ${{ needs.resolve-crds.outputs.crds_server_url }}
-      crds-context: ${{ needs.resolve-crds.outputs.crds_context }}
-      crds-path: ${{ needs.resolve-crds.outputs.crds_path }}
+      enable-a11y-nb-check: false
     secrets:
       CASJOBS_USERID: ${{ secrets.CASJOBS_USERID }}
       CASJOBS_PW: ${{ secrets.CASJOBS_PW }}
 
   performance-test:
     if: inputs.action_type == 'performance-test'
-    needs: resolve-crds
     uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
     with:
       execution-mode: 'on-demand'
@@ -319,72 +298,41 @@ jobs:
       enable-execution: true
       enable-storage: false  # Skip storage for performance testing
       enable-html-build: false
-      custom-runner-config: true  # Enable ci_config.txt lookup
-      crds-server-url: ${{ needs.resolve-crds.outputs.crds_server_url }}
-      crds-context: ${{ needs.resolve-crds.outputs.crds_context }}
-      crds-path: ${{ needs.resolve-crds.outputs.crds_path }}
+      enable-a11y-nb-check: false
     secrets:
       CASJOBS_USERID: ${{ secrets.CASJOBS_USERID }}
       CASJOBS_PW: ${{ secrets.CASJOBS_PW }}
 
-  generate-error-report:
-    if: inputs.action_type == 'generate-error-report'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-      
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ inputs.python_version }}
-      
-      - name: Install dependencies
-        run: |
-          pip install -r requirements-reporting.txt
-      
-      - name: Generate error report
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # Build command with options
-          CMD="python generate_error_report.py --output error_report.md --runs ${{ inputs.report_runs }}"
-          
-          # Add workflow filter if not 'all'
-          if [ "${{ inputs.report_workflow }}" != "all" ]; then
-            CMD="$CMD --workflow ${{ inputs.report_workflow }}"
-          fi
-          
-          # Add log inclusion if requested
-          if [ "${{ inputs.report_include_logs }}" == "true" ]; then
-            CMD="$CMD --include-logs"
-          fi
-          
-          echo "Running: $CMD"
-          $CMD
-      
-      - name: Upload error report
-        uses: actions/upload-artifact@v7
-        with:
-          name: notebook-error-report
-          path: error_report.md
-          retention-days: 30
-      
-      - name: Display report summary
-        run: |
-          echo "## Error Report Generated" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "The error report has been generated and uploaded as an artifact." >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Configuration" >> $GITHUB_STEP_SUMMARY
-          echo "- Workflow(s): ${{ inputs.report_workflow }}" >> $GITHUB_STEP_SUMMARY
-          echo "- Runs analyzed: ${{ inputs.report_runs }}" >> $GITHUB_STEP_SUMMARY
-          echo "- Include logs: ${{ inputs.report_include_logs }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Quick Preview" >> $GITHUB_STEP_SUMMARY
-          head -50 error_report.md >> $GITHUB_STEP_SUMMARY
+  notebook-accessibility-scan-single:
+    if: inputs.action_type == 'notebook-accessibility-scan-single'
+    uses:  spacetelescope/notebook-ci-actions/.github/workflows/notebook-ci-unified.yml@v1
+    with:
+      execution-mode: 'on-demand'
+      trigger-event: 'a11y-nb-check'
+      single-notebook: ${{ inputs.single_notebook }}
+      python-version: ${{ inputs.python_version }}
+      enable-validation: false
+      enable-security: false
+      enable-execution: false
+      enable-storage: false
+      enable-html-build: false
+      enable-a11y-nb-check: true
+    secrets:
+      CASJOBS_USERID: ${{ secrets.CASJOBS_USERID }}
+      CASJOBS_PW: ${{ secrets.CASJOBS_PW }}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 

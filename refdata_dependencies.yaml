@@ -1,7 +1,8 @@
 # For each Python package that requires a data installation, give the
 # package name and:
 #   version - package version number
-#   data_url - the data_url is a list of URLs of tarballs to install
+#   data_url - the data_url is a list of URLs of tarballs to install.
+#              ensure data version always matches software version.
 #   environment_variable - variable to reference the installed data
 #   install_path - top directory under which to install the data
 #   data_path - name of the directory the tarball is expended into
@@ -12,28 +13,32 @@
 install_files:
   pandeia_data:
     version: 2026.1
-    data_url: 
-      - https://stsci.box.com/shared/static/0qjvuqwkurhx1xd13i63j760cosep9wh.gz
+    data_url:
+      # ensure data at link below are sustainably compatible with version above
+      - https://stsci.box.com/shared/static/j3rx9dz3e27oxd4o69vnccikwkgglnxe.gz
     environment_variable: pandeia_refdata
     install_path: ${HOME}/refdata/
     data_path: pandeia_data-2026.1-roman
   pandeia_psf:
     version: 2026.1
-    data_url: 
-      - https://stsci.box.com/shared/static/5qkyvr5steg2fo2zxbqj2jxcmbmz1c4w.gz
+    data_url:
+      # ensure data at link below are sustainably compatible with version above
+      - https://stsci.box.com/shared/static/qiib69fwu0l1lli5u2om7a9abt8xosgz.gz
     environment_variable: PSF_DIR
     install_path: ${HOME}/refdata/
     data_path: pandeia_psfs-2026.1-roman
   stpsf:
-    version: 2.1.0
+    version: 2.3.1
     data_url:
-      - https://stsci.box.com/shared/static/kqfolg2bfzqc4mjkgmujo06d3iaymahv.gz
+      # ensure data at link below are sustainably compatible with version above
+      - https://stsci.box.com/shared/static/6bddlzcocmty1fsvfgpxrbo2s836z90j.gz
     environment_variable: STPSF_PATH
     install_path: ${HOME}/refdata/
     data_path: stpsf-data
   stips:
     version: 2.3.0
     data_url:
+      # ensure data at link below are sustainably compatible with version above
       - https://stsci.box.com/shared/static/761vz7zav7pux03fg0hhqq7z2uw8nmqw.tgz
     environment_variable: stips_data
     install_path: ${HOME}/refdata/
@@ -41,22 +46,38 @@ install_files:
   synphot:
     version: 1.6.0
     data_url:
-      - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_everything_multi_v18_sed.tar
+      - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_everything_multi_v20_sed.tar
       - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_star-galaxy-models_multi_v3_synphot2.tar
       - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_castelli-kurucz-2004-atlas_multi_v2_synphot3.tar
       - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_kurucz-1993-atlas_multi_v2_synphot4.tar
-      - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_pheonix-models_multi_v3_synphot5.tar
-      - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_calibration-spectra_multi_v13_synphot6.tar
-      - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_jwst_multi_etc-models_multi_v1_synphot7.tar
+      - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_phoenix-models_multi_v3_synphot5.tar
+      - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_calibration-spectra_multi_v14_synphot6.tar
+      - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_jwst_multi_etc-models_multi_v2_synphot7.tar
       - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_modewave_multi_v1_synphot8.tar
-      - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_other-spectra_multi_v2_sed.tar
+      - https://archive.stsci.edu/hlsps/reference-atlases/hlsp_reference-atlases_hst_multi_other-spectra_multi_v3_sed.tar
     environment_variable: PYSYN_CDBS
     install_path: ${HOME}/refdata/
     data_path: grp/redcat/trds/
+# Configuration baseline for Straylight cache and users/consumers.
+remote_data:
+  roman_straylight_cache:
+    cache_dir: https://archive.stsci.edu/missions/roman/simulations/straylight/sl_cache/
+    cache_version: R2025.9 # Pandeia release that produced the cache
+  healpix:
+    nside: 128
+    ordering: RING # nest=False
+  generator: generate_stray_light_with_threads.c
+  wave_file: std_spectrum_wavelengths.txt
+  thermal_file: thermal_curve_roman_rryan_v1.0.csv
+  consumers:
+    - notebooks/pandeia
+    - notebooks/background_visualization_tool
+# End of Straylight cache configuration
 # Add environment variables that do not require an data download
 # and install. For each variable, the name of the variable is given
 # followed by a value.
 other_variables:
   CRDS_SERVER_URL: https://roman-crds.stsci.edu
-  CRDS_CONTEXT: roman_0048.pmap
+  CRDS_CONTEXT: roman-edit
+  CRDS_OBSERVATORY: roman
   CRDS_PATH: ${HOME}/crds_cache    # Nexus CRDS caches are local for now
