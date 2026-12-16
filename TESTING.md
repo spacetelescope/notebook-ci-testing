@@ -31,8 +31,12 @@ same release twice can therefore select different calibration files.
 The [original area reference-file run](https://github.com/spacetelescope/notebook-ci-testing/actions/runs/49690362434/job/153062384774)
 also exposed a separate setup failure. The clean kernel lacked the locked
 CRDS settings and tried to read `/grp/crds/cache/config/roman/server_config`.
-The reader now initializes the server, observatory, numbered context and
-private cache from the lock before kernel startup. It warns on cells containing
+After clearing inherited variables, each runner imports the published
+`shared/notebook_data_dependencies.py` and calls
+`ndd.setup_env({}, dependencies=lock_path, verbose=False)` before kernel startup.
+This applies the tagged lock's environment defaults without downloading any
+datasets. The notebook still requests its own data. The reader creates the
+isolated CRDS cache and warns on cells containing
 the explicit alias assignment and leaves the released code unchanged.
 
 **A passing run proves execution only.** To establish calibration reproducibility,

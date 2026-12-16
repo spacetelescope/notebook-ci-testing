@@ -133,7 +133,6 @@ jobs:
           cd "$RUNNER_TEMP/source/$(dirname "$NOTEBOOK")"
           env -i HOME="$RUNNER_TEMP/notebook-home" PATH="$PATH" JDAVIZ_SKIP_DISPLAY=true \
             python -I - "$(basename "$NOTEBOOK")" "$RUNNER_TEMP/source/refdata-lock.json" <<'PY' | tee "$RUNNER_TEMP/notebook.log"
-          import json
           import os
           from pathlib import Path
           import re
@@ -141,12 +140,15 @@ jobs:
           import nbformat
           from nbclient import NotebookClient
 
-          # Initialize the kernel before the first import, even for direct CRDS users.
-          settings = json.loads(Path(sys.argv[2]).read_bytes())["other_variables"]
-          if not re.fullmatch(r"roman_[0-9]+\.pmap", settings["CRDS_CONTEXT"]):
+          # Use the published helper inside the clean process inherited by Jupyter.
+          lock_path = Path(sys.argv[2]).resolve()
+          sys.path.insert(0, str(lock_path.parent / "shared"))
+          import notebook_data_dependencies as ndd
+
+          ndd.setup_env({}, dependencies=lock_path, verbose=False)
+          if not re.fullmatch(r"roman_[0-9]+\.pmap", os.environ["CRDS_CONTEXT"]):
               raise ValueError("Expected a numbered Roman CRDS context in the release lock")
           for key in ("CRDS_SERVER_URL", "CRDS_OBSERVATORY", "CRDS_CONTEXT", "CRDS_PATH"):
-              os.environ[key] = os.path.expandvars(settings[key])
               print(f"Kernel default {key}={os.environ[key]}", flush=True)
           cache = Path(os.environ["CRDS_PATH"]).resolve()
           if Path.home() not in cache.parents:
