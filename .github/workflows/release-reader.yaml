@@ -7,6 +7,10 @@ on:
         description: Published calendar version (leave blank for latest)
         type: string
         required: false
+      all_notebooks:
+        description: Execute all published notebooks on separate runners (large downloads)
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths:
@@ -17,22 +21,19 @@ permissions:
   contents: read
 
 jobs:
-  pandeia:
+  discover:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      tag: ${{ steps.plan.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - run: python -m pip install requests pyyaml
       - name: Download public source and compare the attached lock
+        id: plan
         env:
           TAG: ${{ inputs.tag }}
+          ALL_NOTEBOOKS: ${{ inputs.all_notebooks }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
@@ -43,12 +44,70 @@ jobs:
           repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           curl -fsSL --retry 3 "$repo/releases/download/$TAG/refdata-lock.json" -o attached.json
           curl -fsSL --retry 3 "$repo/archive/refs/tags/$TAG.tar.gz" -o source.tar.gz
-          mkdir source reader-home
+          mkdir source
           tar -xzf source.tar.gz --strip-components=1 -C source
           cmp attached.json source/refdata-lock.json
-          echo "READER_TAG=$TAG" >> "$GITHUB_ENV"
+          jq -e --arg tag "$TAG" --arg repo "$GITHUB_REPOSITORY" \
+            '.release == $tag and .repository == $repo and .schema_version == 2' attached.json
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Verified the source and attached lock for [$TAG]($repo/releases/tag/$TAG)." >> "$GITHUB_STEP_SUMMARY"
+          cd source
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          paths = sorted(p.as_posix() for p in Path("notebooks").rglob("*.ipynb")
+                         if ".ipynb_checkpoints" not in p.parts and p.is_file())
+          selected = paths if os.environ["ALL_NOTEBOOKS"] == "true" else ["notebooks/pandeia/pandeia.ipynb"]
+          if not selected or not set(selected).issubset(paths):
+              raise SystemExit("No matching notebooks in this release")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("matrix=" + json.dumps({"notebook": selected}), file=output)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"Selected {len(selected)} of {len(paths)} notebooks.", file=summary)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-source
+          path: ${{ runner.temp }}/source.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  execute:
+    needs: discover
+    name: Run ${{ matrix.notebook }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      NOTEBOOK: ${{ matrix.notebook }}
+      READER_TAG: ${{ needs.discover.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-source
+          path: ${{ runner.temp }}
+      - name: Extract the verified source and prepare the runner
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir source reader-home notebook-home
+          tar -xzf source.tar.gz --strip-components=1 -C source
+          python -m pip install requests pyyaml
       - name: Install Pandeia from the notebook directory and repeat
+        if: matrix.notebook == 'notebooks/pandeia/pandeia.ipynb'
         env:
           DISTRIBUTION: ${{ vars.REFDATA_BASE_URL }}
         run: |
@@ -61,19 +120,20 @@ jobs:
           grep '^PASS ' "$RUNNER_TEMP/reader.log" >> "$GITHUB_STEP_SUMMARY"
       - name: Install the published notebook requirements and Jupyter kernel
         run: |
-          cd "$RUNNER_TEMP/source/notebooks/pandeia"
+          cd "$RUNNER_TEMP/source/$(dirname "$NOTEBOOK")"
           python -m pip install -r requirements.txt nbclient nbformat ipykernel
           python -m pip check
-      - name: Execute the published Pandeia notebook in a fresh home
+      - name: Execute the published notebook in a fresh home
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/source/notebooks/pandeia"
-          mkdir "$RUNNER_TEMP/notebook-home"
-          env -i HOME="$RUNNER_TEMP/notebook-home" PATH="$PATH" python -I - <<'PY' | tee "$RUNNER_TEMP/notebook.log"
+          cd "$RUNNER_TEMP/source/$(dirname "$NOTEBOOK")"
+          env -i HOME="$RUNNER_TEMP/notebook-home" PATH="$PATH" JDAVIZ_SKIP_DISPLAY=true \
+            python -I - "$(basename "$NOTEBOOK")" <<'PY' | tee "$RUNNER_TEMP/notebook.log"
+          import sys
           import nbformat
           from nbclient import NotebookClient
 
-          notebook = nbformat.read("pandeia.ipynb", as_version=4)
+          notebook = nbformat.read(sys.argv[1], as_version=4)
           cells = [c for c in notebook.cells if c.cell_type == "code" and c.source.strip()]
           if not cells:
               raise RuntimeError("No executable cells found")
@@ -90,6 +150,11 @@ jobs:
           for cell in cells:
               if cell.execution_count is None or any(o.output_type == "error" for o in cell.outputs):
                   raise RuntimeError("A code cell was skipped or returned an error")
-          print(f"PASS pandeia.ipynb executed all {len(cells)} nonempty code cells without errors.")
+          print(f"PASS {sys.argv[1]} executed all {len(cells)} nonempty code cells without errors.")
           PY
           grep '^PASS ' "$RUNNER_TEMP/notebook.log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Report notebook status
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: echo "$READER_TAG — $NOTEBOOK — $RESULT" >> "$GITHUB_STEP_SUMMARY"

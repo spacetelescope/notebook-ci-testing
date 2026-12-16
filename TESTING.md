@@ -24,7 +24,23 @@ In GitHub Actions, choose **Test published release as a notebook user** and
 select **Run workflow** on main. Enter a published CalVer such as `2026.1.2`
 or leave it blank for the latest release. Use a schema 2 release with a
 numbered Roman CRDS context and the repository's configured `REFDATA_BASE_URL`.
-The job also runs on same-repository PRs that change this test.
+Leave **Execute all published notebooks on separate runners** unchecked for
+Pandeia only. Same-repository PRs that change this test use that default.
+
+Select the checkbox to run every notebook under `notebooks/` in the selected
+release, excluding Jupyter checkpoints. The workflow verifies the lock once
+and shares the source tarball as a one-day Actions artifact. Each notebook
+gets its own Ubuntu runner, requirements, working directory and home.
+Up to four run concurrently. A failure leaves the other jobs running and
+marks the overall run unsuccessful. Open the named job for each failure.
+
+Release `2026.1.2` contains 38 notebooks. Each runner downloads its own data,
+so multiple notebooks may fetch the same large archives. The reader test
+uses standard GitHub-hosted runners, including for notebooks that use
+larger runners in other CI workflows. Memory limits, credentials and live
+external services can affect results.
+
+### Pandeia checks
 
 The Linux job uses a temporary home, anonymous downloads and the published
 source tarball. It downloads about 566 MB of Pandeia archives for 2026.1.2
