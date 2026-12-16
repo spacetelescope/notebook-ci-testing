@@ -20,7 +20,7 @@ jobs:
   pandeia:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,7 +28,7 @@ jobs:
           sparse-checkout: .github/scripts
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.13'
       - run: python -m pip install requests pyyaml
       - name: Download public source and compare the attached lock
         env:
@@ -59,3 +59,37 @@ jobs:
             "$GITHUB_REPOSITORY" "$READER_TAG" "${DISTRIBUTION:?Set REFDATA_BASE_URL}" \
             | tee "$RUNNER_TEMP/reader.log"
           grep '^PASS ' "$RUNNER_TEMP/reader.log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the published notebook requirements and Jupyter kernel
+        run: |
+          cd "$RUNNER_TEMP/source/notebooks/pandeia"
+          python -m pip install -r requirements.txt nbclient nbformat ipykernel
+          python -m pip check
+      - name: Execute the published Pandeia notebook in a fresh home
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/source/notebooks/pandeia"
+          mkdir "$RUNNER_TEMP/notebook-home"
+          env -i HOME="$RUNNER_TEMP/notebook-home" PATH="$PATH" python -I - <<'PY' | tee "$RUNNER_TEMP/notebook.log"
+          import nbformat
+          from nbclient import NotebookClient
+
+          notebook = nbformat.read("pandeia.ipynb", as_version=4)
+          cells = [c for c in notebook.cells if c.cell_type == "code" and c.source.strip()]
+          if not cells:
+              raise RuntimeError("No executable cells found")
+          for cell in cells:
+              cell.outputs = []
+              cell.execution_count = None
+
+          def progress(cell, cell_index, **kwargs):
+              if cell.cell_type == "code" and cell.source.strip():
+                  print(f"Executing notebook cell {cell_index + 1}", flush=True)
+
+          NotebookClient(notebook, kernel_name="python3", timeout=2700,
+                         force_raise_errors=True, on_cell_start=progress).execute()
+          for cell in cells:
+              if cell.execution_count is None or any(o.output_type == "error" for o in cell.outputs):
+                  raise RuntimeError("A code cell was skipped or returned an error")
+          print(f"PASS pandeia.ipynb executed all {len(cells)} nonempty code cells without errors.")
+          PY
+          grep '^PASS ' "$RUNNER_TEMP/notebook.log" >> "$GITHUB_STEP_SUMMARY"
