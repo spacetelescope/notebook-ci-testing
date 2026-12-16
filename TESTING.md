@@ -16,7 +16,7 @@ download workflow. See [snapshot setup](markdown/refdata-snapshots.md).
 | Source downloads | Passed | All 13 archives, including nine for Synphot, are in the [lock](https://github.com/spacetelescope/notebook-ci-testing/blob/2026.1.2/refdata-lock.json). |
 | CloudFront verification | Passed | The release job reused all 13 objects and verified their contents. A fresh S3 write remains untested here. |
 | Tagged source and release asset | Passed | Both `v1.2.0` and `2026.1.2` point to `590e9d4`. CI compared the attached lock with the committed copy before publication. |
-| Reader installation | Pending | Verify on-demand installation from a fresh checkout with no AWS credentials. |
+| Reader installation | Passed | [Linux reader test](https://github.com/spacetelescope/notebook-ci-testing/actions/runs/49685812002/job/153046689122) compared both locks, installed only Pandeia data and PSFs anonymously from CloudFront, verified sizes and SHA-256, applied `roman_0104.pmap` and reused both datasets without downloading again. |
 
 ## Run the reader test
 
@@ -30,7 +30,7 @@ The Linux job uses a temporary home, anonymous downloads and the published
 source tarball. It downloads about 566 MB of Pandeia archives for 2026.1.2
 in addition to the source. It needs no AWS role and creates no release.
 Review the Actions summary for the tag and passing checks. This tests data
-installation and environment setup, not a full science notebook execution.
+installation and environment setup. Full science notebook execution is outside its scope.
 
 ## How to verify the published release manually
 
