@@ -18,6 +18,27 @@ download workflow. See [snapshot setup](markdown/refdata-snapshots.md).
 | Tagged source and release asset | Passed | Both `v1.2.0` and `2026.1.2` point to `590e9d4`. CI compared the attached lock with the committed copy before publication. |
 | Reader installation | Passed | [Linux reader test](https://github.com/spacetelescope/notebook-ci-testing/actions/runs/49685812002/job/153046689122) verified anonymous Pandeia installation, checksums, CRDS context and reuse. |
 
+## Known reproducibility gap in 2026.1.2
+
+The [release lock](https://github.com/spacetelescope/notebook-ci-testing/blob/2026.1.2/refdata-lock.json)
+pins `roman_0104.pmap`. **14 of 38 notebooks explicitly assign
+`CRDS_CONTEXT = 'roman-edit'` in executable code.** These are all 13
+[CRDS reference-file notebooks](https://github.com/spacetelescope/notebook-ci-testing/tree/2026.1.2/notebooks/crds_reference_files)
+and [the WFI ground-test notebook](https://github.com/spacetelescope/notebook-ci-testing/blob/2026.1.2/notebooks/ground_test_analysis/wfi_tvac_brightstar.ipynb).
+The server can resolve this alias to a different mapping over time. Running the
+same release twice can therefore select different calibration files.
+
+The [original area reference-file run](https://github.com/spacetelescope/notebook-ci-testing/actions/runs/49690362434/job/153062384774)
+also exposed a separate setup failure. The clean kernel lacked the locked
+CRDS settings and tried to read `/grp/crds/cache/config/roman/server_config`.
+The reader now initializes the server, observatory, numbered context and
+private cache from the lock before kernel startup. It warns on cells containing
+the explicit alias assignment and leaves the released code unchanged.
+
+**A passing run proves execution only.** To establish calibration reproducibility,
+record the effective numbered mapping and reference files used at each lookup
+and compare them across runs. A startup environment check alone cannot do this.
+
 ## Run the reader test
 
 In GitHub Actions, choose **Test published release as a notebook user** and
@@ -25,7 +46,8 @@ select **Run workflow** on main. Enter a published CalVer such as `2026.1.2`
 or leave it blank for the latest release. Use a schema 2 release with a
 numbered Roman CRDS context and the repository's configured `REFDATA_BASE_URL`.
 Leave **Execute all published notebooks on separate runners** unchecked for
-Pandeia only. Same-repository PRs that change this test use that default.
+Pandeia only. Same-repository PRs that change this test also exercise the
+area reference-file notebook when present to check direct CRDS imports.
 
 Select the checkbox to run every notebook under `notebooks/` in the selected
 release, excluding Jupyter checkpoints. The workflow verifies the lock once
