@@ -1,0 +1,61 @@
+name: Test published release as a notebook user
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published calendar version (leave blank for latest)
+        type: string
+        required: false
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-reader.yaml'
+      - '.github/scripts/test_release_reader.py'
+
+permissions:
+  contents: read
+
+jobs:
+  pandeia:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests pyyaml
+      - name: Download public source and compare the attached lock
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          if [[ -z "$TAG" ]]; then
+            TAG=$(curl -fsSL "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/latest" | jq -er .tag_name)
+          fi
+          [[ "$TAG" =~ ^[0-9]{4}\.[0-9]+\.[0-9]+$ ]] || exit 1
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          curl -fsSL --retry 3 "$repo/releases/download/$TAG/refdata-lock.json" -o attached.json
+          curl -fsSL --retry 3 "$repo/archive/refs/tags/$TAG.tar.gz" -o source.tar.gz
+          mkdir source reader-home
+          tar -xzf source.tar.gz --strip-components=1 -C source
+          cmp attached.json source/refdata-lock.json
+          echo "READER_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Verified the source and attached lock for [$TAG]($repo/releases/tag/$TAG)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Install Pandeia from the notebook directory and repeat
+        env:
+          DISTRIBUTION: ${{ vars.REFDATA_BASE_URL }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/source/notebooks/pandeia"
+          env -i HOME="$RUNNER_TEMP/reader-home" PATH="$PATH" \
+            python -I "$GITHUB_WORKSPACE/.github/scripts/test_release_reader.py" \
+            "$GITHUB_REPOSITORY" "$READER_TAG" "${DISTRIBUTION:?Set REFDATA_BASE_URL}" \
+            | tee "$RUNNER_TEMP/reader.log"
+          grep '^PASS ' "$RUNNER_TEMP/reader.log" >> "$GITHUB_STEP_SUMMARY"
