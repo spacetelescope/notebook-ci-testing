@@ -34,6 +34,7 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
           ALL_NOTEBOOKS: ${{ inputs.all_notebooks }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
@@ -60,6 +61,9 @@ jobs:
           paths = sorted(p.as_posix() for p in Path("notebooks").rglob("*.ipynb")
                          if ".ipynb_checkpoints" not in p.parts and p.is_file())
           selected = paths if os.environ["ALL_NOTEBOOKS"] == "true" else ["notebooks/pandeia/pandeia.ipynb"]
+          if os.environ["EVENT"] == "pull_request":
+              # Exercise a direct CRDS import without relying on ndd.setup_env().
+              selected += [p for p in paths if p == "notebooks/crds_reference_files/area_reffile.ipynb"]
           if not selected or not set(selected).issubset(paths):
               raise SystemExit("No matching notebooks in this release")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -128,10 +132,28 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/source/$(dirname "$NOTEBOOK")"
           env -i HOME="$RUNNER_TEMP/notebook-home" PATH="$PATH" JDAVIZ_SKIP_DISPLAY=true \
-            python -I - "$(basename "$NOTEBOOK")" <<'PY' | tee "$RUNNER_TEMP/notebook.log"
+            python -I - "$(basename "$NOTEBOOK")" "$RUNNER_TEMP/source/refdata-lock.json" <<'PY' | tee "$RUNNER_TEMP/notebook.log"
+          import os
+          from pathlib import Path
+          import re
           import sys
           import nbformat
           from nbclient import NotebookClient
+
+          # Use the published helper inside the clean process inherited by Jupyter.
+          lock_path = Path(sys.argv[2]).resolve()
+          sys.path.insert(0, str(lock_path.parent / "shared"))
+          import notebook_data_dependencies as ndd
+
+          ndd.setup_env({}, dependencies=lock_path, verbose=False)
+          if not re.fullmatch(r"roman_[0-9]+\.pmap", os.environ["CRDS_CONTEXT"]):
+              raise ValueError("Expected a numbered Roman CRDS context in the release lock")
+          for key in ("CRDS_SERVER_URL", "CRDS_OBSERVATORY", "CRDS_CONTEXT", "CRDS_PATH"):
+              print(f"Kernel default {key}={os.environ[key]}", flush=True)
+          cache = Path(os.environ["CRDS_PATH"]).resolve()
+          if Path.home() not in cache.parents:
+              raise ValueError("Expected CRDS_PATH inside the isolated notebook home")
+          cache.mkdir(parents=True, exist_ok=True)
 
           notebook = nbformat.read(sys.argv[1], as_version=4)
           cells = [c for c in notebook.cells if c.cell_type == "code" and c.source.strip()]
@@ -144,6 +166,9 @@ jobs:
           def progress(cell, cell_index, **kwargs):
               if cell.cell_type == "code" and cell.source.strip():
                   print(f"Executing notebook cell {cell_index + 1}", flush=True)
+                  if re.search(r"""os\.environ\[['"]CRDS_CONTEXT['"]\]\s*=\s*['"]roman-edit['"]""", cell.source):
+                      print(f"::warning::Cell {cell_index + 1} contains a roman-edit override. "
+                            "The release context may change during execution.", flush=True)
 
           NotebookClient(notebook, kernel_name="python3", timeout=2700,
                          force_raise_errors=True, on_cell_start=progress).execute()
