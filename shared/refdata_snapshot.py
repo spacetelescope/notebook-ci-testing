@@ -5,14 +5,16 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 from urllib3.exceptions import ProtocolError, ReadTimeoutError
@@ -26,6 +28,24 @@ DEFAULT_WORKERS = 3
 DEFAULT_CONNECTIONS = 4
 
 
+def audit(event, **fields):
+    """Send CI evidence to the runner even when Jupyter captures cell output."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    message = "[refdata] " + json.dumps(dict(event=event, **fields))
+    try:
+        # Linux IPykernel exposes the original stderr through fileno().
+        os.write(sys.stderr.fileno(), (message + "\n").encode())
+    except (AttributeError, OSError, ValueError):
+        print(message, file=sys.stderr, flush=True)
+
+
+def public_url(url):
+    """Drop credentials, query parameters and fragments from log output."""
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path}"
+
+
 def checksum(path):
     digest = hashlib.sha256()
     with open(path, "rb") as source:
@@ -35,7 +55,13 @@ def checksum(path):
 
 
 def check_file(path, record):
-    if path.stat().st_size != record["size"] or checksum(path) != record["sha256"]:
+    size = path.stat().st_size
+    digest = checksum(path) if size == record["size"] else None
+    valid = size == record["size"] and digest == record["sha256"]
+    audit("verified" if valid else "mismatch", archive=record.get("name"),
+          bytes=size, expected_bytes=record["size"], sha256=digest,
+          expected_sha256=record["sha256"])
+    if not valid:
         raise ValueError(f"Size or SHA-256 mismatch: {path}")
 
 
@@ -55,6 +81,7 @@ def download(url, destination):
             })
 
         try:
+            audit("request", url=public_url(url), attempt=attempt, offset=offset)
             with requests.get(
                 url,
                 stream=True,
@@ -62,6 +89,8 @@ def download(url, destination):
                 headers=headers,
             ) as response:
 
+                if isinstance(response.url, str):
+                    audit("response", url=public_url(response.url), status=response.status_code)
                 response.raise_for_status()
 
                 if response.status_code == 206:
@@ -275,9 +304,9 @@ def asset_name(name):
     return name
 
 
-def load_lock(path):
-    with open(path, encoding="utf-8") as source:
-        lock = json.load(source)
+def load_lock(path, *, manifest=None):
+    content = Path(path).read_bytes()
+    lock = json.loads(content)
 
     if (
         lock.get("schema_version") not in (1, 2)
@@ -346,6 +375,11 @@ def load_lock(path):
 
                 seen.add(name)
 
+    if manifest is not None:
+        audit("lock", manifest=manifest, sha256=hashlib.sha256(content).hexdigest(),
+              repository=lock["repository"], release=lock["release"],
+              schema=lock["schema_version"], base_url=lock.get("base_url"),
+              crds_context=lock.get("other_variables", {}).get("CRDS_CONTEXT"))
     return lock
 
 

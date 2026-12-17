@@ -85,6 +85,47 @@ class SnapshotTests(unittest.TestCase):
                             ["ROMAN_TEST_DATA"]["pre_installed"])
         self.assertEqual(ndd.get_remote_data("example", lock_path), self.document["remote_data"]["example"])
 
+    def test_ci_download_evidence(self):
+        path = self.prepare()
+        archive = snapshot.load_lock(path)["install_files"]["pandeia_data"]["archives"][0]
+        url = "https://example.cloudfront.net/" + snapshot.object_key(archive)
+        reply = Mock(status_code=200, headers={}, url=url + "?signature=secret")
+        reply.raw.stream.return_value = [self.source.read_bytes()]
+        os.environ["GITHUB_ACTIONS"] = "true"
+        with patch.object(sys, "stderr", io.StringIO()) as stream, \
+                patch.object(snapshot.requests, "get", return_value=nullcontext(reply)) as get:
+            ndd.install_files(path, verbose=False, packages=["pandeia_data"])
+            self.assertEqual(get.call_args.args[0], url)
+            os.environ["ROMAN_TEST_DATA"] = "existing"
+            ndd.install_files(path, verbose=False, packages=["pandeia_data"])
+            get.assert_called_once()
+        self.assertNotIn("secret", stream.getvalue())
+        events = [json.loads(line.removeprefix("[refdata] ")) for line in stream.getvalue().splitlines()]
+        self.assertEqual([e["event"] for e in events],
+                         ["lock", "archive", "request", "response", "verified", "lock", "reuse"])
+        self.assertEqual(events[0]["sha256"], snapshot.checksum(path))
+        self.assertEqual(events[0]["release"], "2026.1.2")
+        self.assertEqual(events[1]["dataset"], "pandeia_data")
+        self.assertEqual(events[2]["url"], url)
+        self.assertEqual(events[3]["url"], url)
+        self.assertEqual(events[4]["sha256"], archive["sha256"])
+        self.assertFalse(events[-1]["verified"])
+
+    def test_ci_mismatch_redaction_and_local_silence(self):
+        self.assertEqual(snapshot.public_url("https://user:pass@example.org/path?token=x#fragment"),
+                         "https://example.org/path")
+        with patch.object(sys, "stderr", io.StringIO()) as stream:
+            os.environ.pop("GITHUB_ACTIONS", None)
+            ndd._load_yaml(self.manifest)
+            self.assertEqual(stream.getvalue(), "")
+            os.environ["GITHUB_ACTIONS"] = "true"
+            ndd._load_yaml(self.manifest)
+            with self.assertRaises(ValueError):
+                snapshot.check_file(self.source, dict(size=self.source.stat().st_size, sha256="0"*64))
+        self.assertIn('"event": "yaml"', stream.getvalue())
+        self.assertIn('"event": "mismatch"', stream.getvalue())
+        self.assertNotIn('"event": "verified"', stream.getvalue())
+
     def test_publish_reuses_objects_and_checks_public_bytes(self):
         path = self.prepare()
         s3 = Mock()
@@ -223,6 +264,8 @@ class SnapshotTests(unittest.TestCase):
                 sys.executable, "-m", "shared.refdata_snapshot", "verify",
                 "--lock", str(self.assets / "refdata-lock.json"), "--assets", str(self.assets),
             ], check=True)
+            lock = ndd._load_yaml(self.assets / "refdata-lock.json")
+            snapshot.check_file(target, lock["install_files"]["pandeia_data"]["archives"][0])
             with self.assertRaises(Exception):
                 snapshot.download(f"http://127.0.0.1:{server.server_port}/missing", target)
         finally:
