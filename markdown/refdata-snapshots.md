@@ -16,6 +16,25 @@ archive bytes. The installer can also read older schema 1 GitHub asset locks.
 The Straylight cache remains on MAST pending confirmation of permanent
 version-specific URLs. The lock records its configuration only.
 
+## Verify downloads in GitHub Actions
+
+Search a notebook job's raw log for `[refdata]`. The JSON records go to
+runner stderr so they remain visible when Jupyter captures cell output.
+The `lock` record identifies the manifest, release, repository, distribution,
+configured CRDS context and SHA-256 of the lock bytes. Compare that digest
+with the release asset. A `yaml` record indicates upstream mode.
+
+For each `archive`, follow the `request` URL and `response` URL and HTTP
+status. Credentials, query strings and fragments are omitted. A `verified`
+record reports the actual and expected archive size and SHA-256 before
+extraction. A `mismatch` stops installation. A size mismatch skips hashing.
+`reuse` means a path was already configured and no bytes were checked.
+`unverified` indicates a YAML download without a locked checksum.
+
+CloudFront requests show the distribution used, not whether an edge cache
+or S3 served the bytes. The Release Reader runs the published helper, so
+older releases retain their original logging behavior.
+
 ## Notebook usage
 
 ```python

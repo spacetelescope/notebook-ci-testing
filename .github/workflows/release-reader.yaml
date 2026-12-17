@@ -117,7 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/source/notebooks/pandeia"
-          env -i HOME="$RUNNER_TEMP/reader-home" PATH="$PATH" \
+          env -i HOME="$RUNNER_TEMP/reader-home" PATH="$PATH" GITHUB_ACTIONS=true \
             python -I "$GITHUB_WORKSPACE/.github/scripts/test_release_reader.py" \
             "$GITHUB_REPOSITORY" "$READER_TAG" "${DISTRIBUTION:?Set REFDATA_BASE_URL}" \
             | tee "$RUNNER_TEMP/reader.log"
@@ -131,7 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/source/$(dirname "$NOTEBOOK")"
-          env -i HOME="$RUNNER_TEMP/notebook-home" PATH="$PATH" JDAVIZ_SKIP_DISPLAY=true \
+          env -i HOME="$RUNNER_TEMP/notebook-home" PATH="$PATH" GITHUB_ACTIONS=true JDAVIZ_SKIP_DISPLAY=true \
             python -I - "$(basename "$NOTEBOOK")" "$RUNNER_TEMP/source/refdata-lock.json" <<'PY' | tee "$RUNNER_TEMP/notebook.log"
           import os
           from pathlib import Path

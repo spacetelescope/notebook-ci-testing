@@ -69,13 +69,16 @@ def _load_yaml(dependencies=None):
     """Load a YAML development manifest or JSON release lock from a path/URL."""
     dependencies = _resolve_dependencies(dependencies)
 
+    remote = dependencies.startswith(("http://", "https://"))
+    location = snapshot.public_url(dependencies) if remote else str(Path(dependencies).resolve())
     if os.path.isfile(dependencies):
         if Path(dependencies).suffix == ".json":
-            return snapshot.load_lock(dependencies)
+            return snapshot.load_lock(dependencies, manifest=location)
         with open(dependencies, "r", encoding="utf-8") as manifest:
+            snapshot.audit("yaml", manifest=location)
             return yaml.safe_load(manifest)
 
-    if dependencies.startswith(("http://", "https://")):
+    if remote:
         response = requests.get(
             dependencies,
             allow_redirects=True,
@@ -86,7 +89,8 @@ def _load_yaml(dependencies=None):
             with tempfile.TemporaryDirectory() as temporary:
                 path = Path(temporary) / "refdata-lock.json"
                 path.write_bytes(response.content)
-                return snapshot.load_lock(path)
+                return snapshot.load_lock(path, manifest=location)
+        snapshot.audit("yaml", manifest=location)
         return yaml.safe_load(response.content)
 
     raise FileNotFoundError(
@@ -154,6 +158,7 @@ def install_files(dependencies=None, verbose=True, packages=None):
         existing_path = os.environ.get(envvar)
 
         if existing_path and existing_path != "***unset***":
+            snapshot.audit("reuse", dataset=package, variable=envvar, verified=False)
             if verbose:
                 print(f"Found {package} path {existing_path}")
 
@@ -190,6 +195,8 @@ def install_files(dependencies=None, verbose=True, packages=None):
             )
 
         for index, url in enumerate(data_urls, start=1):
+            snapshot.audit("archive", dataset=package, index=index, total=total_files,
+                           archive=url["name"] if locked else None, locked=locked)
             if verbose:
                 print(f"\tWorking on file {index} out of {total_files}")
 
@@ -205,6 +212,7 @@ def install_files(dependencies=None, verbose=True, packages=None):
                     snapshot.fetch_archive(manifest, url, temporary_name)
                 else:
                     snapshot.download(url, temporary_name)
+                    snapshot.audit("unverified", dataset=package, reason="upstream YAML")
                 with tarfile.open(temporary_name) as tarball:
                     tarball.extractall(
                         path=install_path,
