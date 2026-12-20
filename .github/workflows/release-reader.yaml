@@ -71,7 +71,7 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               print(f"Selected {len(selected)} of {len(paths)} notebooks.", file=summary)
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-source
           path: ${{ runner.temp }}/source.tar.gz
@@ -99,7 +99,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-source
           path: ${{ runner.temp }}
